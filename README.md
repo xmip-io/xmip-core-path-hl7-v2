@@ -1,7 +1,7 @@
 # xmip-core-path-hl7-v2
 
 The `hl7-v2` path technology, a technology of
-[xmip-core-path](https://github.com/IlleNilsson/xmip-core-path). It carries
+[xmip-core-path](https://github.com/xmip-io/xmip-core-path). It carries
 `Hl7v2Language`, the `PathLanguage` for the language `hl7-v2`: a field,
 repetition, component or subcomponent of an HL7 v2 message in ER7, in HL7's
 own notation — `PID-5-2`, `OBX#2-5`, `PID-3[2]-1` — read for promote, route
@@ -11,9 +11,9 @@ escaping (`\F\`, `\S\`, `\T\`, `\R\`, `\E\`).
 **A read cuts only its field** (ADR-0066, amendment 2026-11-15). The
 Stream's own text, borrowed and never copied, is walked a segment at a time
 by the Foundation's one segment walk
-([xmip-core-message](https://github.com/IlleNilsson/xmip-core-message)'s
+([xmip-core-message](https://github.com/xmip-io/xmip-core-message)'s
 `segment`), through the contract technology's reader
-([xmip-core-contract-hl7-v2](https://github.com/IlleNilsson/xmip-core-contract-hl7-v2)'s
+([xmip-core-contract-hl7-v2](https://github.com/xmip-io/xmip-core-contract-hl7-v2)'s
 `er7::Message::walk`), which hands it the separators `MSH` declares. Only the
 field the path names, of the segment it names, is cut; past it the walk goes
 on to the end of the message and cuts nothing, so a malformed message is
@@ -40,4 +40,4 @@ grown, 17 to 34 ms.
 ## Verification
 
 The included workflow is manual-only and calls the versioned shared workflow at
-`IlleNilsson/.github@v1`.
+`xmip-io/.github@v1`.

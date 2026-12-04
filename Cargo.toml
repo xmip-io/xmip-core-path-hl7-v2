@@ -3,7 +3,7 @@ name = "xmip-core-path-hl7-v2"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-path-hl7-v2"
+repository = "https://github.com/xmip-io/xmip-core-path-hl7-v2"
 description = "HL7 v2 path technology: a field, component or subcomponent of an ER7 message, read and written, for promote, demote, route and process. A xmip-core-path technology."
 publish.workspace = true
 
