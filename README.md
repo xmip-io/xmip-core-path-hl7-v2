@@ -3,8 +3,8 @@
 The `hl7-v2` path technology, a technology of
 [xmip-core-path](https://github.com/xmip-io/xmip-core-path). It carries
 `Hl7v2Language`, the `PathLanguage` for the language `hl7-v2`: a field,
-repetition, component or subcomponent of an HL7 v2 message in ER7, in HL7's
-own notation — `PID-5-2`, `OBX#2-5`, `PID-3[2]-1` — read for promote, route
+repetition, component or subcomponent of an HL7 v2 (Health Level Seven
+version 2) message in ER7, its pipe-delimited encoding, in HL7's own notation — `PID-5-2`, `OBX#2-5`, `PID-3[2]-1` — read for promote, route
 and process and written for demote, a value read and written through HL7's
 escaping (`\F\`, `\S\`, `\T\`, `\R\`, `\E\`).
 
@@ -24,7 +24,7 @@ is not one. The message is never read into a tree to answer a path.
 **A write needs the whole message.** It reads the message into the
 reader's fields, by the same walk, replaces one value, padding a field,
 repetition, component or subcomponent past the end, and writes the message
-again, segments ended by CR, a new Stream (ADR-0013).
+again, segments ended by a carriage return, a new Stream (ADR-0013).
 
 **Measured** (`tests/measured`, the fastest of five over five hundred
 Messages, each read as a node reads it, beside the same text read whole
