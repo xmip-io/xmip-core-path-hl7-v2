@@ -1,4 +1,14 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "reads the content a Party sent: a length or offset that does not fit is \
+                  refused, never a panic; a test indexes what it checked, and its panic is \
+                  its failure"
+    )
+)]
 
 //! The hl7-v2 path technology — a technology of `xmip-core-path`.
 //!
@@ -47,15 +57,16 @@ impl PathLanguage for Hl7v2Language {
     }
 }
 
-/// Where a path points.
+/// Where a path points: the field as numbered, `MSH-1` 1, and which
+/// segment of its name and where in the field, from 0.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Address {
     segment: String,
-    occurrence: usize,
+    occurrence_at: usize,
     field: usize,
-    repetition: usize,
-    component: usize,
-    subcomponent: usize,
+    repetition_at: usize,
+    component_at: usize,
+    subcomponent_at: usize,
 }
 
 impl Address {
@@ -67,34 +78,37 @@ impl Address {
             ))
         };
         let number = |text: &str| text.trim().parse::<usize>().ok().filter(|n| *n > 0);
+        let position = |text: &str| number(text)?.checked_sub(1);
         let mut parts = expression.trim().split('-');
         let head = parts.next().ok_or_else(refuse)?;
-        let (segment, occurrence) = match head.split_once('#') {
-            Some((segment, n)) => (segment, number(n).ok_or_else(refuse)?),
-            None => (head, 1),
+        let (segment, occurrence_at) = match head.split_once('#') {
+            Some((segment, n)) => (segment, position(n).ok_or_else(refuse)?),
+            None => (head, 0),
         };
         let field = parts.next().ok_or_else(refuse)?;
-        let (field, repetition) = match field.split_once('[') {
+        let (field, repetition_at) = match field.split_once('[') {
             Some((field, rest)) => (
                 field,
-                rest.strip_suffix(']').and_then(number).ok_or_else(refuse)?,
+                rest.strip_suffix(']')
+                    .and_then(position)
+                    .ok_or_else(refuse)?,
             ),
-            None => (field, 1),
+            None => (field, 0),
         };
         let field = number(field).ok_or_else(refuse)?;
-        let component = parts.next().map_or(Some(1), number).ok_or_else(refuse)?;
-        let subcomponent = parts.next().map_or(Some(1), number).ok_or_else(refuse)?;
+        let component_at = parts.next().map_or(Some(0), position).ok_or_else(refuse)?;
+        let subcomponent_at = parts.next().map_or(Some(0), position).ok_or_else(refuse)?;
         let sound = segment.len() == 3 && segment.bytes().all(|b| b.is_ascii_alphanumeric());
         if parts.next().is_some() || !sound {
             return Err(refuse());
         }
         Ok(Self {
             segment: segment.to_string(),
-            occurrence,
+            occurrence_at,
             field,
-            repetition,
-            component,
-            subcomponent,
+            repetition_at,
+            component_at,
+            subcomponent_at,
         })
     }
 }
@@ -110,11 +124,11 @@ fn refused(issue: ValidationIssue) -> ContractError {
 /// escapes read back.
 fn value(encoding: Encoding, field: &str, address: &Address) -> Option<String> {
     let e = encoding;
-    let repetition = field.split(e.repetition).nth(address.repetition - 1)?;
-    let component = repetition.split(e.component).nth(address.component - 1)?;
+    let repetition = field.split(e.repetition).nth(address.repetition_at)?;
+    let component = repetition.split(e.component).nth(address.component_at)?;
     let sub = component
         .split(e.subcomponent)
-        .nth(address.subcomponent - 1)?;
+        .nth(address.subcomponent_at)?;
     Some(e.unescape(sub).into_owned())
 }
 
@@ -142,8 +156,8 @@ impl Segments {
         self.segments
             .iter()
             .enumerate()
-            .filter(|(_, fields)| fields[0] == address.segment)
-            .nth(address.occurrence - 1)
+            .filter(|(_, fields)| fields.first() == Some(&address.segment))
+            .nth(address.occurrence_at)
             .map(|(at, _)| at)
     }
 
@@ -152,13 +166,13 @@ impl Segments {
         let separator = self.encoding.field;
         let mut text = String::new();
         for fields in &self.segments {
-            let fields = if fields[0] == "MSH" {
+            let fields = if fields.first().is_some_and(|name| name == "MSH") {
                 // MSH-1 is the separator itself, put back where it stands.
                 text.push_str("MSH");
                 text.push(separator);
-                &fields[2..]
+                fields.get(2..).unwrap_or_default()
             } else {
-                &fields[..]
+                fields.as_slice()
             };
             for (at, field) in fields.iter().enumerate() {
                 if at > 0 {
@@ -191,17 +205,22 @@ impl CompiledExpression for Address {
     /// never reading the message into a tree.
     fn read(&self, content: &Content<'_>) -> Result<Option<ScalarValue>, ContractError> {
         let (encoding, walk) = Message::walk(content.text()?).map_err(refused)?;
-        let mut left = self.occurrence;
+        let mut left = Some(self.occurrence_at);
         let mut found = None;
         for lying in walk {
             let lying = lying.map_err(refused)?;
-            if left > 0 && lying.identifier() == self.segment {
-                left -= 1;
-                if left == 0 {
+            if lying.identifier() != self.segment {
+                continue;
+            }
+            match left {
+                Some(0) => {
                     found = lying
                         .field(self.field)
                         .and_then(|field| value(encoding, field, self));
+                    left = None;
                 }
+                Some(more) => left = more.checked_sub(1),
+                None => {}
             }
         }
         Ok(found
@@ -228,20 +247,22 @@ impl CompiledExpression for Address {
         };
         let segments = rewriting.form_mut::<Segments>()?;
         let e = segments.encoding;
-        let at = segments
-            .index(self)
-            .ok_or_else(|| ContractError::new(format!("the message holds no {}", self.segment)))?;
-        let fields = &mut segments.segments[at];
-        if fields.len() <= self.field {
-            fields.resize(self.field + 1, String::new());
+        let missing = || ContractError::new(format!("the message holds no {}", self.segment));
+        let at = segments.index(self).ok_or_else(missing)?;
+        let fields = segments.segments.get_mut(at).ok_or_else(missing)?;
+        while fields.len() <= self.field {
+            fields.push(String::new());
         }
-        let field = &mut fields[self.field];
+        let Some(field) = fields.get_mut(self.field) else {
+            return Err(missing());
+        };
         let escaped = e.escape(&written);
-        let mut out = String::with_capacity(field.len() + escaped.len());
+        let mut out =
+            String::with_capacity(field.len().checked_add(escaped.len()).unwrap_or_default());
         let levels = [
-            (e.repetition, self.repetition),
-            (e.component, self.component),
-            (e.subcomponent, self.subcomponent),
+            (e.repetition, self.repetition_at),
+            (e.component, self.component_at),
+            (e.subcomponent, self.subcomponent_at),
         ];
         replaced(&mut out, field, &levels, &escaped);
         *field = out;
@@ -250,32 +271,28 @@ impl CompiledExpression for Address {
 }
 
 /// `text` written onto `out` with the value at `levels` — each a separator
-/// and a position counted from 1, cut level by level — replaced by
+/// and a position counted from 0, cut level by level — replaced by
 /// `value`, padded with empty parts where it is short.
 fn replaced(out: &mut String, text: &str, levels: &[(char, usize)], value: &str) {
-    let Some((&(separator, position), inner)) = levels.split_first() else {
+    let Some((&(separator, at), inner)) = levels.split_first() else {
         out.push_str(value);
         return;
     };
-    let at = position - 1;
-    // `split` answers at least one part, so `parts` is never zero.
-    let mut parts = 0;
-    for (index, part) in text.split(separator).enumerate() {
+    let mut parts = text.split(separator);
+    for index in 0..=at {
         if index > 0 {
             out.push(separator);
         }
+        let part = parts.next().unwrap_or_default();
         if index == at {
             replaced(out, part, inner, value);
         } else {
             out.push_str(part);
         }
-        parts = index + 1;
     }
-    for index in parts..=at {
+    for part in parts {
         out.push(separator);
-        if index == at {
-            replaced(out, "", inner, value);
-        }
+        out.push_str(part);
     }
 }
 
