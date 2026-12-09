@@ -29,6 +29,7 @@ use path::{CompiledExpression, Content, Editable, Namespaces, PathLanguage, Rewr
 use xcore::ScalarValue;
 
 /// The language `hl7-v2`.
+#[derive(Debug)]
 pub struct Hl7v2Language;
 
 impl PathLanguage for Hl7v2Language {
@@ -114,7 +115,7 @@ fn value(encoding: Encoding, field: &str, address: &Address) -> Option<String> {
     let sub = component
         .split(e.subcomponent)
         .nth(address.subcomponent - 1)?;
-    Some(e.unescape(sub))
+    Some(e.unescape(sub).into_owned())
 }
 
 /// A message's segments, each its fields as written, `MSH-1` at index 1:
@@ -146,22 +147,27 @@ impl Segments {
             .map(|(at, _)| at)
     }
 
+    /// The message written into one text, each segment ended by CR.
     fn written(&self) -> String {
-        let field = self.encoding.field.to_string();
-        let lines: Vec<String> = self
-            .segments
-            .iter()
-            .map(|fields| {
-                if fields[0] == "MSH" {
-                    // MSH-1 is the separator itself, put back where it stands.
-                    format!("MSH{field}{}", fields[2..].join(&field))
-                } else {
-                    fields.join(&field)
+        let separator = self.encoding.field;
+        let mut text = String::new();
+        for fields in &self.segments {
+            let fields = if fields[0] == "MSH" {
+                // MSH-1 is the separator itself, put back where it stands.
+                text.push_str("MSH");
+                text.push(separator);
+                &fields[2..]
+            } else {
+                &fields[..]
+            };
+            for (at, field) in fields.iter().enumerate() {
+                if at > 0 {
+                    text.push(separator);
                 }
-            })
-            .collect();
-        let mut text = lines.join("\r");
-        text.push('\r');
+                text.push_str(field);
+            }
+            text.push('\r');
+        }
         text
     }
 }
@@ -230,46 +236,47 @@ impl CompiledExpression for Address {
             fields.resize(self.field + 1, String::new());
         }
         let field = &mut fields[self.field];
-        *field = replaced(
-            field,
-            [e.repetition, e.component, e.subcomponent],
-            [self.repetition, self.component, self.subcomponent],
-            &e.escape(&written),
-        );
+        let escaped = e.escape(&written);
+        let mut out = String::with_capacity(field.len() + escaped.len());
+        let levels = [
+            (e.repetition, self.repetition),
+            (e.component, self.component),
+            (e.subcomponent, self.subcomponent),
+        ];
+        replaced(&mut out, field, &levels, &escaped);
+        *field = out;
         Ok(())
     }
 }
 
-/// `text` with the value at `positions`, cut level by level by `separators`,
-/// replaced by `value`, padding with empty parts where it is short.
-fn replaced(text: &str, separators: [char; 3], positions: [usize; 3], value: &str) -> String {
-    let Some((&separator, rest_separators)) = separators.split_first() else {
-        return value.to_string();
+/// `text` written onto `out` with the value at `levels` — each a separator
+/// and a position counted from 1, cut level by level — replaced by
+/// `value`, padded with empty parts where it is short.
+fn replaced(out: &mut String, text: &str, levels: &[(char, usize)], value: &str) {
+    let Some((&(separator, position), inner)) = levels.split_first() else {
+        out.push_str(value);
+        return;
     };
-    let mut parts: Vec<String> = text.split(separator).map(str::to_string).collect();
-    let at = positions[0] - 1;
-    if parts.len() <= at {
-        parts.resize(at + 1, String::new());
+    let at = position - 1;
+    // `split` answers at least one part, so `parts` is never zero.
+    let mut parts = 0;
+    for (index, part) in text.split(separator).enumerate() {
+        if index > 0 {
+            out.push(separator);
+        }
+        if index == at {
+            replaced(out, part, inner, value);
+        } else {
+            out.push_str(part);
+        }
+        parts = index + 1;
     }
-    let inner: [char; 2] = [rest_separators[0], rest_separators[1]];
-    parts[at] = replaced_inner(&parts[at], inner, [positions[1], positions[2]], value);
-    parts.join(&separator.to_string())
-}
-
-fn replaced_inner(text: &str, separators: [char; 2], positions: [usize; 2], value: &str) -> String {
-    let mut parts: Vec<String> = text.split(separators[0]).map(str::to_string).collect();
-    let at = positions[0] - 1;
-    if parts.len() <= at {
-        parts.resize(at + 1, String::new());
+    for index in parts..=at {
+        out.push(separator);
+        if index == at {
+            replaced(out, "", inner, value);
+        }
     }
-    let mut subs: Vec<String> = parts[at].split(separators[1]).map(str::to_string).collect();
-    let sub = positions[1] - 1;
-    if subs.len() <= sub {
-        subs.resize(sub + 1, String::new());
-    }
-    subs[sub] = value.to_string();
-    parts[at] = subs.join(&separators[1].to_string());
-    parts.join(&separators[0].to_string())
 }
 
 #[cfg(test)]
@@ -320,13 +327,13 @@ OBX|1|ST|NOTE||first\rOBX|2|ST|NOTE||a \\F\\ b\r";
                     compiled.write(&mut rewriting, ScalarValue::Text(value.into()))
                 })
         };
-        write("PID-5-2", "JANE").expect("writes");
-        write("OBX-5", "x^y").expect("escapes");
-        write("PID-12-2", "late").expect("pads");
+        write("PID-5-2", "JANE").expect("the path should write");
+        write("OBX-5", "x^y").expect("the value should be written escaped");
+        write("PID-12-2", "late").expect("a write past the end should be padded");
         assert!(write("MSH-2", "x").is_err());
         assert!(write("ZZZ-1", "x").is_err());
-        let written = rewriting.finish().expect("finishes");
-        let text = String::from_utf8_lossy(written.load().expect("held"));
+        let written = rewriting.finish().expect("the rewriting should finish");
+        let text = String::from_utf8_lossy(written.load().expect("the new Stream should be held"));
         assert!(text.starts_with("MSH|^~\\&|LAB|"), "{text}");
         assert!(text.contains("|DOE^JANE|"), "{text}");
         assert!(text.contains("OBX|1|ST|NOTE||x\\S\\y\r"), "{text}");
@@ -338,9 +345,9 @@ OBX|1|ST|NOTE||first\rOBX|2|ST|NOTE||a \\F\\ b\r";
         let stream = stream(text);
         Hl7v2Language
             .compile(path, &Namespaces::new())
-            .expect("compiles")
+            .expect("the path should compile")
             .read(&Content::of(&stream))
-            .expect_err("refused")
+            .expect_err("the path should be refused")
             .message
             .strip_prefix("not an HL7 v2 message: ")
             .map(str::to_string)
@@ -366,14 +373,14 @@ OBX|1|ST|NOTE||first\rOBX|2|ST|NOTE||a \\F\\ b\r";
 
     #[test]
     fn every_path_reads_by_the_walk_what_the_whole_message_holds() {
-        let tree = Segments::read(ADT).expect("reads");
+        let tree = Segments::read(ADT).expect("the message should read");
         for (at, fields) in tree.segments.iter().enumerate() {
             let id = &fields[0];
             let before = tree.segments[..at].iter().filter(|s| &s[0] == id).count();
             for field in 1..=fields.len() {
                 for (repetition, component) in [(1, 1), (1, 2), (2, 1), (1, 9)] {
                     let path = format!("{id}#{}-{field}[{repetition}]-{component}", before + 1);
-                    let address = Address::parse(&path).expect("an address");
+                    let address = Address::parse(&path).expect("the path should be an address");
                     let expected = fields
                         .get(field)
                         .and_then(|held| value(tree.encoding, held, &address))
@@ -389,8 +396,8 @@ OBX|1|ST|NOTE||first\rOBX|2|ST|NOTE||a \\F\\ b\r";
         let stream = stream(text);
         Hl7v2Language
             .compile(path, &Namespaces::new())
-            .expect("compiles")
+            .expect("the path should compile")
             .read(&Content::of(&stream))
-            .expect("reads")
+            .expect("the path should read")
     }
 }

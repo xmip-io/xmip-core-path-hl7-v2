@@ -37,7 +37,7 @@ fn result(lines: usize) -> String {
             text,
             "OBX|{line}|NM|WBC^White cells||{line}|10*9/L\rNTE|{line}||note {line}\r"
         )
-        .expect("held");
+        .expect("a String should take every write");
     }
     text
 }
@@ -49,12 +49,14 @@ fn result(lines: usize) -> String {
 fn read(what: &str, path: &str, text: &str, expected: &str) -> (Spread, Spread) {
     let compiled = Hl7v2Language
         .compile(path, &Namespaces::new())
-        .expect("compiles");
-    let (mut walked, mut whole) = (Vec::new(), Vec::new());
+        .expect("the path should compile");
+    let (mut walked, mut whole) = (Vec::with_capacity(ROUNDS), Vec::with_capacity(ROUNDS));
     for _ in 0..ROUNDS {
         let message = stream(text);
         let started = Instant::now();
-        let found = compiled.read(&Content::of(&message)).expect("reads");
+        let found = compiled
+            .read(&Content::of(&message))
+            .expect("the path should read");
         walked.push(started.elapsed());
         assert_eq!(found, Some(ScalarValue::Text(expected.into())), "{what}");
         let message = stream(text);
