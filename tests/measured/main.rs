@@ -13,62 +13,73 @@
 //!   read whole into the reader's fields, measured in the same rounds, so a
 //!   read that builds the tree is caught however loaded the machine.
 
-use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use contract::fixture::stream;
-use hl7::er7::Message;
-use path::{Content, Namespaces, PathLanguage};
-use xcore::ScalarValue;
-use xcore::latency::{Spread, spread};
-use xmip_core_path_hl7_v2::Hl7v2Language;
+use help::{read, result};
 
-/// A hundred fives of Messages for each path.
-const ROUNDS: usize = 100 * xcore::fastest::FIVE;
+/// What the test shares, under the tests' rules: a helper's panic is the
+/// failure of the test that called it.
+#[cfg(test)]
+mod help {
+    use std::fmt::Write as _;
+    use std::time::Instant;
 
-/// A laboratory result with `lines` observations, each with its note.
-fn result(lines: usize) -> String {
-    let mut text = String::from(
-        "MSH|^~\\&|LAB|HOSP|EMR|CLINIC|20260908103000||ORU^R01|MSG0001|P|2.5\r\
+    use contract::fixture::stream;
+    use hl7::er7::Message;
+    use path::{Content, Namespaces, PathLanguage};
+    use xcore::ScalarValue;
+    use xcore::latency::{Spread, spread};
+    use xmip_core_path_hl7_v2::Hl7v2Language;
+
+    /// A hundred fives of Messages for each path.
+    const ROUNDS: usize = 100 * xcore::fastest::FIVE;
+
+    /// A laboratory result with `lines` observations, each with its note.
+    pub(super) fn result(lines: usize) -> String {
+        let mut text = String::from(
+            "MSH|^~\\&|LAB|HOSP|EMR|CLINIC|20260908103000||ORU^R01|MSG0001|P|2.5\r\
          PID|1||123456^^^HOSP^MR||DOE^JOHN||19800101|M\rOBR|1|||CBC\r",
-    );
-    for line in 1..=lines {
-        write!(
-            text,
-            "OBX|{line}|NM|WBC^White cells||{line}|10*9/L\rNTE|{line}||note {line}\r"
-        )
-        .expect("held");
+        );
+        for line in 1..=lines {
+            write!(
+                text,
+                "OBX|{line}|NM|WBC^White cells||{line}|10*9/L\rNTE|{line}||note {line}\r"
+            )
+            .expect("a String should take every write");
+        }
+        text
     }
-    text
-}
 
-/// `path` read from `text` as a node reads it, a Message at a time:
-/// compiled once, each round a Stream and a `Content` of its own, so the
-/// text is decoded and walked every round; and beside each read, the same
-/// text decoded and read whole into the reader's fields.
-fn read(what: &str, path: &str, text: &str, expected: &str) -> (Spread, Spread) {
-    let compiled = Hl7v2Language
-        .compile(path, &Namespaces::new())
-        .expect("compiles");
-    let (mut walked, mut whole) = (Vec::new(), Vec::new());
-    for _ in 0..ROUNDS {
-        let message = stream(text);
-        let started = Instant::now();
-        let found = compiled.read(&Content::of(&message)).expect("reads");
-        walked.push(started.elapsed());
-        assert_eq!(found, Some(ScalarValue::Text(expected.into())), "{what}");
-        let message = stream(text);
-        let started = Instant::now();
-        let tree = Content::of(&message)
-            .text()
-            .map(|text| Message::parse(text).is_ok());
-        whole.push(started.elapsed());
-        assert_eq!(tree.ok(), Some(true), "{what}: read whole");
+    /// `path` read from `text` as a node reads it, a Message at a time:
+    /// compiled once, each round a Stream and a `Content` of its own, so the
+    /// text is decoded and walked every round; and beside each read, the same
+    /// text decoded and read whole into the reader's fields.
+    pub(super) fn read(what: &str, path: &str, text: &str, expected: &str) -> (Spread, Spread) {
+        let compiled = Hl7v2Language
+            .compile(path, &Namespaces::new())
+            .expect("the path should compile");
+        let (mut walked, mut whole) = (Vec::with_capacity(ROUNDS), Vec::with_capacity(ROUNDS));
+        for _ in 0..ROUNDS {
+            let message = stream(text);
+            let started = Instant::now();
+            let found = compiled
+                .read(&Content::of(&message))
+                .expect("the path should read");
+            walked.push(started.elapsed());
+            assert_eq!(found, Some(ScalarValue::Text(expected.into())), "{what}");
+            let message = stream(text);
+            let started = Instant::now();
+            let tree = Content::of(&message)
+                .text()
+                .map(|text| Message::parse(text).is_ok());
+            whole.push(started.elapsed());
+            assert_eq!(tree.ok(), Some(true), "{what}: read whole");
+        }
+        (
+            spread(what, walked),
+            spread(&format!("{what}, read whole into the fields"), whole),
+        )
     }
-    (
-        spread(what, walked),
-        spread(&format!("{what}, read whole into the fields"), whole),
-    )
 }
 
 #[test]
