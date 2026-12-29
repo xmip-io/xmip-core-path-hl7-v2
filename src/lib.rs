@@ -225,7 +225,7 @@ impl CompiledExpression for Address {
         }
         Ok(found
             .filter(|value| !value.is_empty())
-            .map(ScalarValue::Text))
+            .map(|found| ScalarValue::Text(found.into())))
     }
 
     /// Replace one value. A segment the message does not hold is refused;
@@ -311,7 +311,7 @@ OBX|1|ST|NOTE||first\rOBX|2|ST|NOTE||a \\F\\ b\r";
     }
 
     fn text(value: &str) -> ScalarValue {
-        ScalarValue::Text(value.into())
+        ScalarValue::Text(xcore::Word::given(value))
     }
 
     #[test]
@@ -341,7 +341,7 @@ OBX|1|ST|NOTE||first\rOBX|2|ST|NOTE||a \\F\\ b\r";
             Hl7v2Language
                 .compile(path, &Namespaces::new())
                 .and_then(|compiled| {
-                    compiled.write(&mut rewriting, ScalarValue::Text(value.into()))
+                    compiled.write(&mut rewriting, ScalarValue::Text(xcore::Word::given(value)))
                 })
         };
         write("PID-5-2", "JANE").expect("the path should write");
@@ -402,7 +402,7 @@ OBX|1|ST|NOTE||first\rOBX|2|ST|NOTE||a \\F\\ b\r";
                         .get(field)
                         .and_then(|held| value(tree.encoding, held, &address))
                         .filter(|value| !value.is_empty())
-                        .map(ScalarValue::Text);
+                        .map(|found| ScalarValue::Text(found.into()));
                     assert_eq!(read_from(&path, ADT), expected, "{path}");
                 }
             }
