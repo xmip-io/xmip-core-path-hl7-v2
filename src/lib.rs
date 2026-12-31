@@ -300,7 +300,7 @@ fn replaced(out: &mut String, text: &str, levels: &[(char, usize)], value: &str)
 mod tests {
     use super::*;
     use contract::fixture::stream;
-    use xcore::StreamId;
+    use xcore::XmipStreamId;
 
     const ADT: &str = "MSH|^~\\&|LAB|HOSP|EMR|CLINIC|20260908103000||ADT^A01|MSG0001|P|2.5\r\
 PID|1||123456^^^HOSP^MR~654321^^^LAB^PI||DOE^JOHN||19800101|M\r\
@@ -336,7 +336,7 @@ OBX|1|ST|NOTE||first\rOBX|2|ST|NOTE||a \\F\\ b\r";
 
     #[test]
     fn a_value_is_written_escaped_into_a_new_stream() {
-        let mut rewriting = Rewriting::of(&stream(ADT), StreamId::new(2));
+        let mut rewriting = Rewriting::of(&stream(ADT), XmipStreamId::new(2));
         let mut write = |path: &str, value: &str| {
             Hl7v2Language
                 .compile(path, &Namespaces::new())
