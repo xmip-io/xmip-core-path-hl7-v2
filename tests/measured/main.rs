@@ -66,7 +66,11 @@ mod help {
                 .read(&Content::of(&message))
                 .expect("the path should read");
             walked.push(started.elapsed());
-            assert_eq!(found, Some(ScalarValue::Text(expected.into())), "{what}");
+            assert_eq!(
+                found,
+                Some(ScalarValue::Text(expected.to_string().into())),
+                "{what}"
+            );
             let message = stream(text);
             let started = Instant::now();
             let tree = Content::of(&message)
